@@ -5,7 +5,12 @@ import Home from "@/pages/Home";
 import NotFound from "@/pages/NotFound";
 import OrderPage from "@/pages/OrderPage";
 import ProductPage from "@/pages/ProductPage";
-import Products from "@/pages/seller/Products";
+import Dashboard from "@/pages/seller/Dashboard";
+import Faq from "@/pages/seller/Faq";
+import Payouts from "@/pages/seller/Payouts";
+import Products, { ProductDetail, ProductEditor } from "@/pages/seller/Products";
+import Profile from "@/pages/seller/Profile";
+import Sales from "@/pages/seller/Sales";
 
 export default function App() {
   return (
@@ -17,8 +22,15 @@ export default function App() {
       <Route path="/commande/:id" element={<OrderPage />} />
       <Route element={<RequireRole role="seller" />}>
         <Route path="/vendeur" element={<AppShell />}>
-          <Route index element={<p>Tableau de bord (phase 4)</p>} />
+          <Route index element={<Dashboard />} />
           <Route path="produits" element={<Products />} />
+          <Route path="produits/creer" element={<ProductEditor />} />
+          <Route path="produits/:id" element={<ProductDetail />} />
+          <Route path="produits/:id/modifier" element={<ProductEditor />} />
+          <Route path="ventes" element={<Sales />} />
+          <Route path="versements" element={<Payouts />} />
+          <Route path="profil" element={<Profile />} />
+          <Route path="faq" element={<Faq />} />
         </Route>
       </Route>
       <Route path="*" element={<NotFound />} />

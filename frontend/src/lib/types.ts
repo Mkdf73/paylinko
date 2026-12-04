@@ -114,6 +114,11 @@ export interface SellerStats {
   last_7_days: { date: string; amount: number }[];
   recent_sales: Sale[];
   pending_kyc_amount: number;
+  total_earned: number;
+  sales_success: number;
+  sales_pending: number;
+  sales_failed: number;
+  last_12_months: { date: string; amount: number }[];
 }
 
 export interface CurrencyAmount { currency: string; amount: number }

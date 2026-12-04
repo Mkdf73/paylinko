@@ -42,7 +42,7 @@ it("attend la confirmation puis affiche le téléchargement quand le serveur con
   let i = 0;
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(responses[Math.min(i++, 1)]), { status: 200 })));
   renderAt();
-  expect(await screen.findByRole("heading", { name: "Confirmez sur votre téléphone" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "En attente" })).toBeInTheDocument();
   expect(await screen.findByRole("heading", { name: "Paiement confirmé" }, { timeout: 5000 })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /Télécharger guide.pdf/ })).toHaveAttribute("href", "/api/download/tok");
 });

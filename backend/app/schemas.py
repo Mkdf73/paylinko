@@ -205,6 +205,11 @@ class SellerStats(BaseModel):
     last_7_days: list[DayPoint]
     recent_sales: list[SaleOut]
     pending_kyc_amount: int
+    total_earned: int
+    sales_success: int
+    sales_pending: int
+    sales_failed: int
+    last_12_months: list[DayPoint]
 
 
 # ---------- Admin ----------

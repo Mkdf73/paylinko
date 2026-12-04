@@ -20,9 +20,10 @@ it("affiche le produit et ne propose que les pays de sa devise", async () => {
     </MemoryRouter>
   );
   expect(await screen.findByRole("heading", { name: "Guide e-commerce" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Payer 5 000 XAF/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Payer" })).toBeInTheDocument();
   const select = screen.getByLabelText("Pays");
-  await within(select).findByRole("option", { name: "Cameroun" });
-  expect(within(select).getByRole("option", { name: "Gabon" })).toBeInTheDocument();
-  expect(within(select).queryByRole("option", { name: "Kenya" })).not.toBeInTheDocument();
+  await within(select).findByRole("option", { name: "+237 Cameroun" });
+  expect(within(select).getByRole("option", { name: "+241 Gabon" })).toBeInTheDocument();
+  expect(within(select).queryByRole("option", { name: /Kenya/ })).not.toBeInTheDocument();
+  expect(screen.getByText("5 000 XAF")).toBeInTheDocument();
 });

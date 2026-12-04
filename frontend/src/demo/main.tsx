@@ -13,22 +13,26 @@ installDemoServer();
 function DemoBar() {
   const [open, setOpen] = useState(true);
   return (
-    <div className="border-b border-ink/10 bg-acid text-acid-ink">
-      <div className="mx-auto flex max-w-6xl items-start gap-3 px-4 py-2 text-sm">
-        <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        {open ? (
-          <p className="min-w-0 flex-1">
-            <strong>Aperçu, paiements simulés.</strong> Vendeur de démo : <code className="font-semibold">demo@paylinko.app</code> / <code className="font-semibold">demo1234</code>. Pour payer, un numéro qui finit par <strong>00</strong> est refusé,
-            par <strong>99</strong> reste en attente, les autres sont confirmés en 4 s.{" "}
-            <a href="#/p/lancer-son-business-en-ligne-a1b2c3" className="font-semibold underline underline-offset-2">Tester un achat</a>
-          </p>
-        ) : (
-          <p className="min-w-0 flex-1 font-semibold">Aperçu, paiements simulés</p>
-        )}
-        <button type="button" onClick={() => setOpen(!open)} className="-my-1 flex min-h-touch min-w-touch items-center justify-center rounded-ctl hover:bg-ink/10" aria-label={open ? "Réduire l'aide" : "Afficher l'aide"} aria-expanded={open}>
-          <X className={`h-4 w-4 transition-transform ${open ? "" : "rotate-45"}`} aria-hidden="true" />
+    <div className="fixed bottom-4 right-4 z-40 max-w-[min(360px,calc(100vw-32px))]" style={{ marginBottom: "env(safe-area-inset-bottom)" }}>
+      {open ? (
+        <div className="rounded-card border border-brand/25 bg-brand-soft p-4 text-sm text-brand-ink shadow-xl">
+          <div className="flex items-start gap-2">
+            <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <p className="min-w-0 flex-1">
+              <strong>Aperçu, paiements simulés.</strong> Vendeur : <code className="font-semibold">demo@paylinko.app</code> / <code className="font-semibold">demo1234</code>. Numéro qui finit par <strong>00</strong> : refusé ; par <strong>99</strong> : reste en
+              attente ; sinon confirmé en 4 s.{" "}
+              <a href="#/p/lancer-son-business-en-ligne-a1b2c3" className="font-semibold underline underline-offset-2">Tester un achat</a>
+            </p>
+            <button type="button" onClick={() => setOpen(false)} className="-m-2 flex min-h-touch min-w-touch shrink-0 items-center justify-center rounded-full hover:bg-black/5" aria-label="Masquer l'aide">
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)} className="flex min-h-touch items-center gap-2 rounded-full border border-brand/25 bg-brand-soft px-4 text-sm font-semibold text-brand-ink shadow-xl">
+          <FlaskConical className="h-4 w-4" aria-hidden="true" /> Aide de l&apos;aperçu
         </button>
-      </div>
+      )}
     </div>
   );
 }

@@ -6,6 +6,19 @@ export function formatMoney(amountMinor: number, currency: string, exponent = 0)
   return `${n.replace(/ /g, " ")} ${currency}`;
 }
 
+/** Montant sans devise (« 50 000 »), pour l'affichage « 50 000 XAF » avec la devise en exposant. */
+export function formatAmount(amountMinor: number, exponent = 0): string {
+  return formatMoney(amountMinor, "", exponent).trim();
+}
+
+/** Graduations d'axe compactes : 250 000 -> « 250K ». */
+export function formatCompact(amountMinor: number, exponent = 0): string {
+  const v = amountMinor / 10 ** exponent;
+  if (v >= 1e6) return `${+(v / 1e6).toFixed(1)}M`.replace(".", ",");
+  if (v >= 1e3) return `${+(v / 1e3).toFixed(1)}K`.replace(".", ",");
+  return String(Math.round(v));
+}
+
 /** Saisie utilisateur en unités majeures -> entier en unité mineure. Retourne null si invalide. */
 export function toMinor(input: string, exponent: number): number | null {
   const clean = input.replace(/\s/g, "").replace(",", ".");
@@ -20,7 +33,7 @@ export function toMajorInput(amountMinor: number, exponent: number): string {
   return (amountMinor / 10 ** exponent).toFixed(exponent);
 }
 
-const EXP: Record<string, number> = { XAF: 0, XOF: 0, RWF: 0, UGX: 0, GNF: 0 };
+const EXP: Record<string, number> = { XAF: 0, XOF: 0, RWF: 0, UGX: 0, GNF: 0, BIF: 0, KMF: 0, DJF: 0 };
 export const exponentOf = (currency: string) => EXP[currency] ?? 2;
 
 export function formatDate(iso: string, withTime = true) {

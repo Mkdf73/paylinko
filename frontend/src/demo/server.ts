@@ -23,7 +23,7 @@ interface O {
   id: string; product_id: string; seller_id: string; customer_name: string; customer_email: string; phone: string; country: string; operator: string;
   amount: number; currency: string; status: "pending" | "success" | "failed"; outcome: "s" | "f" | "p"; failure_reason: string | null; created_at: string; paid_at: string | null;
 }
-interface Payout { id: string; order_id: string; gross: number; commission: number; net: number; status: string }
+interface Payout { id: string; order_id: string; seller_id: string; gross: number; commission: number; net: number; status: string; phone: string; created_at: string; completed_at: string | null }
 interface Tok { token: string; order_id: string; expires_at: number }
 
 const db = { users: [] as U[], products: [] as P[], orders: [] as O[], payouts: [] as Payout[], tokens: [] as Tok[] };
@@ -108,7 +108,8 @@ function refreshOrder(o: O) {
   db.tokens.push({ token: uid().replace(/-/g, ""), order_id: o.id, expires_at: Date.now() + 24 * 3600e3 });
   const seller = db.users.find((u) => u.id === o.seller_id)!;
   const s = split(o.amount, o.currency);
-  db.payouts.push({ id: uid(), order_id: o.id, ...s, status: seller.kyc_status === "approved" ? "success" : "pending_kyc" });
+  const ok = seller.kyc_status === "approved";
+  db.payouts.push({ id: uid(), order_id: o.id, seller_id: seller.id, ...s, status: ok ? "success" : "pending_kyc", phone: seller.payout_phone, created_at: o.paid_at!, completed_at: ok ? o.paid_at : null });
 }
 
 function orderStatus(o: O) {
@@ -128,7 +129,42 @@ function orderStatus(o: O) {
 
 const str = (f: FormData, k: string) => (f.get(k) as string | null) ?? undefined;
 
-async function handle(method: string, path: string, headers: Headers, body: BodyInit | null | undefined): Promise<[number, unknown]> {
+function saleOut(o: O) {
+  const p = db.products.find((x) => x.id === o.product_id)!;
+  const po = db.payouts.find((x) => x.order_id === o.id);
+  return {
+    id: o.id, created_at: o.created_at, product_name: p.name, customer_name: o.customer_name, customer_email: o.customer_email, phone_masked: mask(o.phone),
+    country: o.country, operator: o.operator, amount: o.amount, currency: o.currency, status: o.status, net_amount: o.status === "success" && po ? po.net : null,
+  };
+}
+function payoutOut(p: Payout) {
+  const o = db.orders.find((x) => x.id === p.order_id)!;
+  const prod = db.products.find((x) => x.id === o.product_id)!;
+  const seller = db.users.find((u) => u.id === p.seller_id)!;
+  return {
+    id: p.id, order_id: p.order_id, product_name: prod.name, gross_amount: p.gross, commission_amount: p.commission, net_amount: p.net, currency: o.currency,
+    operator: seller.payout_operator, phone_masked: mask(p.phone), status: p.status, attempts: p.status === "success" ? 1 : 0, last_error: null, created_at: p.created_at, completed_at: p.completed_at,
+  };
+}
+function filterSales(u: U, status: string, period: string, q: string) {
+  const days = ({ "7d": 7, "30d": 30, "90d": 90 } as Record<string, number>)[period];
+  const now = new Date();
+  const since = period === "today" ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() : days ? Date.now() - days * 864e5 : 0;
+  const needle = q.trim().toLowerCase();
+  return db.orders
+    .filter((o) => o.seller_id === u.id)
+    .map((o) => (refreshOrder(o), o))
+    .filter((o) => (!status || o.status === status) && Date.parse(o.created_at) >= since)
+    .filter((o) => !needle || [o.customer_name, o.customer_email, db.products.find((p) => p.id === o.product_id)!.name].some((t) => t.toLowerCase().includes(needle)))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+function paginate<T>(items: T[], qs: URLSearchParams) {
+  const page = Math.max(1, Number(qs.get("page") ?? 1));
+  const size = Math.max(1, Number(qs.get("page_size") ?? 10));
+  return { items: items.slice((page - 1) * size, page * size), total: items.length, page, page_size: size };
+}
+
+async function handle(method: string, path: string, headers: Headers, body: BodyInit | null | undefined, query = ""): Promise<[number, unknown]> {
   const json = () => (typeof body === "string" ? JSON.parse(body) : {});
   let m: RegExpMatchArray | null;
 
@@ -264,6 +300,55 @@ async function handle(method: string, path: string, headers: Headers, body: Body
     db.tokens.push({ token: uid().replace(/-/g, ""), order_id: o!.id, expires_at: Date.now() + 24 * 3600e3 });
     return [200, orderStatus(o!)];
   }
+
+  if (path === "/api/seller/sales" || path === "/api/seller/sales/export") {
+    const u = authUser(headers);
+    const qs = new URLSearchParams(query);
+    const rows = filterSales(u, qs.get("status") ?? "", qs.get("period") ?? "all", qs.get("q") ?? "");
+    if (path.endsWith("/export")) {
+      const head = "Référence;Date;Produit;Client;Email;Téléphone;Pays;Opérateur;Montant;Net vendeur;Devise;Statut";
+      return [200, { csv: [head, ...rows.map((o) => { const x = saleOut(o); return [x.id, x.created_at.slice(0, 16).replace("T", " "), x.product_name, x.customer_name, x.customer_email, x.phone_masked, x.country, x.operator, x.amount, x.net_amount ?? "", x.currency, ({ success: "Succès", pending: "En attente", failed: "Échoué" } as Record<string, string>)[x.status]].join(";"); })].join("\n") }];
+    }
+    return [200, paginate(rows.map(saleOut), qs)];
+  }
+  if (path === "/api/seller/payouts") {
+    const u = authUser(headers);
+    const qs = new URLSearchParams(query);
+    const st = qs.get("status");
+    const rows = db.payouts.filter((p) => p.seller_id === u.id && (!st || p.status === st)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return [200, paginate(rows.map(payoutOut), qs)];
+  }
+  if (path === "/api/seller/stats") {
+    const u = authUser(headers);
+    db.orders.filter((o) => o.seller_id === u.id).forEach(refreshOrder);
+    const mine = db.payouts.filter((p) => p.seller_id === u.id);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const month = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const ok = mine.filter((p) => p.status === "success");
+    const sum = (list: Payout[]) => list.reduce((a, p) => a + p.net, 0);
+    const key = (d: Date, withDay: boolean) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}${withDay ? "-" + String(d.getDate()).padStart(2, "0") : ""}`;
+    const days = Array.from({ length: 7 }, (_, i) => key(new Date(today - (6 - i) * 864e5), true));
+    const months = Array.from({ length: 12 }, (_, i) => key(new Date(now.getFullYear(), now.getMonth() - 11 + i, 1), false));
+    const byKey = (k: string, withDay: boolean) => sum(ok.filter((p) => key(new Date(p.completed_at!), withDay) === k));
+    const orders = db.orders.filter((o) => o.seller_id === u.id);
+    const last = [...mine].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    return [200, {
+      currency: u.currency, currency_exponent: exp(u.currency),
+      earned_today: sum(ok.filter((p) => Date.parse(p.completed_at!) >= today)),
+      earned_month: sum(ok.filter((p) => Date.parse(p.completed_at!) >= month)),
+      active_products: db.products.filter((p) => p.seller_id === u.id && p.is_active).length,
+      last_payout: last ? payoutOut(last) : null,
+      last_7_days: days.map((d) => ({ date: d, amount: byKey(d, true) })),
+      recent_sales: filterSales(u, "success", "all", "").slice(0, 5).map(saleOut),
+      pending_kyc_amount: sum(mine.filter((p) => p.status === "pending_kyc")),
+      total_earned: sum(ok),
+      sales_success: orders.filter((o) => o.status === "success").length,
+      sales_pending: orders.filter((o) => o.status === "pending").length,
+      sales_failed: orders.filter((o) => o.status === "failed").length,
+      last_12_months: months.map((m) => ({ date: m, amount: byKey(m, false) })),
+    }];
+  }
   return fail(404, "Fonction disponible dans une prochaine phase");
 }
 
@@ -282,7 +367,7 @@ export function lastPayout() {
 }
 
 function cover(title: string, a: string, b: string) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="800" height="600" fill="url(#g)"/><circle cx="660" cy="120" r="180" fill="#C6FF3D" opacity=".18"/><rect x="60" y="380" width="120" height="36" rx="18" fill="#C6FF3D"/><text x="120" y="405" font-family="Arial" font-weight="700" font-size="18" text-anchor="middle" fill="#0E0B2E">PDF</text><text x="60" y="490" font-family="Arial" font-weight="700" font-size="46" fill="#fff">${title}</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="800" height="600" fill="url(#g)"/><circle cx="660" cy="120" r="180" fill="#FFFFFF" opacity=".08"/><rect x="60" y="380" width="120" height="36" rx="18" fill="#FFFFFF"/><text x="120" y="405" font-family="Arial" font-weight="700" font-size="18" text-anchor="middle" fill="#18181B">PDF</text><text x="60" y="490" font-family="Arial" font-weight="700" font-size="46" fill="#fff">${title}</text></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
@@ -297,18 +382,51 @@ function seed() {
     {
       id: uid(), seller_id: awa.id, name: "Lancer son business en ligne", slug: "lancer-son-business-en-ligne-a1b2c3", price: 5000, currency: "XAF", is_active: true,
       description: "Le guide pas à pas pour vendre sur WhatsApp, TikTok et Instagram : trouver son produit, fixer son prix, encaisser en Mobile Money.\n\n48 pages, exemples concrets du Cameroun et du Sénégal.",
-      cover_url: cover("Business en ligne", "#4F2BFF", "#0E0B2E"), file_url: pdf("guide"), file_name: "business-en-ligne.pdf", file_size: 2_457_600, created_at: iso(Date.now() - 5 * 864e5),
+      cover_url: cover("Business en ligne", "#3E7C4F", "#1B1F1C"), file_url: pdf("guide"), file_name: "business-en-ligne.pdf", file_size: 2_457_600, created_at: iso(Date.now() - 5 * 864e5),
     },
     {
       id: uid(), seller_id: awa.id, name: "Pack 30 templates Canva", slug: "pack-30-templates-canva-d4e5f6", price: 2500, currency: "XAF", is_active: true,
       description: "30 visuels modifiables pour vos statuts et publications : promos, témoignages, annonces de lancement.",
-      cover_url: cover("30 templates", "#0E0B2E", "#3A1BD6"), file_url: pdf("templates"), file_name: "templates-canva.zip", file_size: 18_350_080, created_at: iso(Date.now() - 2 * 864e5),
+      cover_url: cover("30 templates", "#CF6A45", "#6B2F1A"), file_url: pdf("templates"), file_name: "templates-canva.zip", file_size: 18_350_080, created_at: iso(Date.now() - 2 * 864e5),
     },
   );
 }
 
+/** Historique d'exemple : ventes réparties sur 12 mois pour remplir le tableau de bord. */
+function seedHistory() {
+  const awa = db.users[0];
+  const [guide, pack] = db.products;
+  const names = ["Luc Peio", "Mariam Sow", "Kevin Ndongo", "Aïcha Bello", "Paul Ebanda", "Fatou Ndiaye", "Serge Mbarga", "Grâce Atangana", "Ibrahim Diallo", "Nadège Fotso"];
+  const ops = ["MTN_MOMO_CMR", "ORANGE_CMR"];
+  let seedN = 7;
+  const rnd = () => ((seedN = (seedN * 16807) % 2147483647) / 2147483647);
+  const perMonth = [1, 0, 2, 1, 4, 3, 2, 5, 3, 6, 4, 5];
+  const now = new Date();
+  perMonth.forEach((n, i) => {
+    for (let k = 0; k < n; k++) {
+      const d = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1 + Math.floor(rnd() * 27), 8 + Math.floor(rnd() * 12), Math.floor(rnd() * 60));
+      if (d.getTime() > Date.now() - 36e5) d.setTime(Date.now() - (2 + k) * 36e5);
+      const p = rnd() > 0.35 ? guide : pack;
+      const failed = rnd() < 0.15;
+      const name = names[Math.floor(rnd() * names.length)];
+      const o: O = {
+        id: uid(), product_id: p.id, seller_id: awa.id, customer_name: name, customer_email: `${name.split(" ")[0].toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")}@exemple.com`,
+        phone: `2376${Math.floor(50 + rnd() * 49)}${String(Math.floor(rnd() * 1e6)).padStart(6, "0")}`, country: "CMR", operator: ops[Math.floor(rnd() * 2)],
+        amount: p.price, currency: "XAF", status: failed ? "failed" : "success", outcome: failed ? "f" : "s",
+        failure_reason: failed ? "Solde insuffisant (simulation)." : null, created_at: iso(d.getTime()), paid_at: failed ? null : iso(d.getTime() + 9000),
+      };
+      db.orders.push(o);
+      if (!failed) {
+        const sp = split(o.amount, o.currency);
+        db.payouts.push({ id: uid(), order_id: o.id, seller_id: awa.id, ...sp, status: "success", phone: awa.payout_phone, created_at: o.paid_at!, completed_at: o.paid_at });
+      }
+    }
+  });
+}
+
 export function installDemoServer() {
   seed();
+  seedHistory();
   try {
     localStorage.removeItem("pl_access");
     localStorage.removeItem("pl_refresh");
@@ -318,11 +436,12 @@ export function installDemoServer() {
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const path = url.replace(/^https?:\/\/[^/]+/, "").split("?")[0];
+    const [path, query = ""] = url.replace(/^https?:\/\/[^/]+/, "").split("?");
     if (!path.startsWith("/api/")) return realFetch(input, init);
     await new Promise((r) => setTimeout(r, 180));
     try {
-      const [status, data] = await handle((init?.method ?? "GET").toUpperCase(), path, new Headers(init?.headers), init?.body);
+      const [status, data] = await handle((init?.method ?? "GET").toUpperCase(), path, new Headers(init?.headers), init?.body, query);
+      if (data && typeof data === "object" && "csv" in data) return new Response("\ufeff" + (data as { csv: string }).csv, { status, headers: { "Content-Type": "text/csv; charset=utf-8" } });
       return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
     } catch (e) {
       const err = e instanceof HttpError ? e : new HttpError(500, "Erreur interne de l'aperçu");

@@ -19,17 +19,17 @@ test("un vendeur crée un produit, un client l'achète en Mobile Money (mock) et
 
   // 2. Création du produit
   await page.goto("/vendeur/produits");
-  await page.getByRole("button", { name: "Ajouter un produit" }).first().click();
-  await page.getByLabel("Nom du produit").fill("Guide E2E");
-  await page.getByLabel("Prix (XAF)").fill("5000");
+  await page.getByRole("link", { name: "Créer un lien" }).first().click();
+  await page.getByLabel("Nom produit").fill("Guide E2E");
+  await page.getByLabel("Prix", { exact: true }).fill("5000");
   await page.getByLabel("Description").fill("Le guide de test.");
-  await page.getByLabel("Image de couverture").setInputFiles({ name: "couverture.png", mimeType: "image/png", buffer: PNG });
-  await page.getByLabel("Fichier livré").setInputFiles({ name: "guide.pdf", mimeType: "application/pdf", buffer: PDF });
-  await page.getByRole("button", { name: "Créer le produit" }).click();
-  await expect(page.getByRole("heading", { name: "Guide E2E" })).toBeVisible();
+  await page.locator("#cover").setInputFiles({ name: "couverture.png", mimeType: "image/png", buffer: PNG });
+  await page.locator("#file").setInputFiles({ name: "guide.pdf", mimeType: "application/pdf", buffer: PDF });
+  await page.getByRole("button", { name: "Créer le lien" }).click();
+  await expect(page.getByText("Guide E2E", { exact: true })).toBeVisible();
 
   // 3. Lien du produit
-  const href = await page.getByRole("link", { name: "Voir la page de Guide E2E" }).getAttribute("href");
+  const href = await page.getByRole("link", { name: "Voir la page publique" }).getAttribute("href");
   expect(href).toMatch(/^\/p\/guide-e2e-/);
 
   // 4. Le client (autre navigateur, sans session) paie depuis son téléphone
@@ -37,20 +37,27 @@ test("un vendeur crée un produit, un client l'achète en Mobile Money (mock) et
   const client = await buyer.newPage();
   await client.goto(href!);
   await expect(client.getByRole("heading", { name: "Guide E2E" })).toBeVisible();
-  await client.getByLabel("Nom complet").fill("Jean Kamga");
+  await client.getByLabel("Nom et prénom").fill("Jean Kamga");
   await client.getByLabel("Email").fill("jean@example.com");
   await client.getByLabel("Pays").selectOption("CMR");
+  await client.getByLabel("Numéro mobile money").fill("677112233");
   await client.getByLabel("Opérateur").selectOption("ORANGE_CMR");
-  await client.getByLabel("Numéro Mobile Money").fill("677112233");
-  await client.getByRole("button", { name: /Payer 5\s000 XAF/ }).click();
+  await client.getByRole("button", { name: "Payer" }).click();
 
   // 5. Attente de la confirmation de l'agrégateur, puis téléchargement
   await expect(client).toHaveURL(/\/commande\//);
-  await expect(client.getByRole("heading", { name: "Confirmez sur votre téléphone" })).toBeVisible();
+  await expect(client.getByRole("heading", { name: "En attente" })).toBeVisible();
   await expect(client.getByRole("heading", { name: "Paiement confirmé" })).toBeVisible({ timeout: 20_000 });
   const [download] = await Promise.all([client.waitForEvent("download"), client.getByRole("link", { name: /Télécharger guide.pdf/ }).click()]);
   expect(download.suggestedFilename()).toBe("guide.pdf");
   await buyer.close();
+
+  // 6. Le vendeur voit la vente et sa part de 90 % (en attente de KYC tant que l'identité n'est pas vérifiée)
+  await page.goto("/vendeur/ventes");
+  await expect(page.locator("text=Jean Kamga >> visible=true").first()).toBeVisible();
+  await expect(page.locator("text=5 000 XAF >> visible=true").first()).toBeVisible();
+  await page.goto("/vendeur/versements");
+  await expect(page.locator("text=4 500 XAF >> visible=true").first()).toBeVisible();
 });
 
 test("un numéro refusé affiche l'échec et aucun téléchargement", async ({ page, request }) => {
@@ -68,11 +75,11 @@ test("un numéro refusé affiche l'échec et aucun téléchargement", async ({ p
   const { slug } = await created.json();
 
   await page.goto(`/p/${slug}`);
-  await page.getByLabel("Nom complet").fill("Jean Kamga");
+  await page.getByLabel("Nom et prénom").fill("Jean Kamga");
   await page.getByLabel("Email").fill("jean@example.com");
   await page.getByLabel("Pays").selectOption("CMR");
   await page.getByLabel("Opérateur").selectOption("MTN_MOMO_CMR");
-  await page.getByLabel("Numéro Mobile Money").fill("677112200"); // finit par 00 -> refusé (mock)
+  await page.getByLabel("Numéro mobile money").fill("677112200"); // finit par 00 -> refusé (mock)
   await page.getByRole("button", { name: /Payer/ }).click();
   await expect(page.getByRole("heading", { name: "Paiement non abouti" })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("link", { name: /Télécharger/ })).toHaveCount(0);

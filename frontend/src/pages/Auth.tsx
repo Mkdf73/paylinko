@@ -41,7 +41,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
           <Logo />
         </Link>
         <div className="mx-auto my-auto w-full max-w-md py-10">
-          <h1 className="text-3xl font-bold">{isLogin ? "Bon retour" : "Créez votre compte vendeur"}</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">{isLogin ? "Bon retour" : "Créez votre compte vendeur"}</h1>
           <p className="mt-2 text-muted">{isLogin ? "Connectez-vous pour suivre vos ventes et vos versements." : "Gratuit. Vous ne payez que 10 % quand vous vendez."}</p>
 
           <form onSubmit={submit} className="mt-8 space-y-4" noValidate>
@@ -58,7 +58,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
             </Field>
 
             {!isLogin && (
-              <fieldset className="space-y-4 rounded-card border border-line p-4">
+              <fieldset className="space-y-4 rounded-card border border-line bg-surface p-4">
                 <legend className="px-1 text-sm font-semibold">Où recevoir votre argent</legend>
                 <Field label="Pays">
                   {(id) => (
@@ -103,17 +103,17 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
 
           <p className="mt-6 text-center text-sm text-muted">
             {isLogin ? "Pas encore de compte ? " : "Déjà inscrit ? "}
-            <Link to={isLogin ? "/inscription" : "/connexion"} className="font-semibold text-primary underline-offset-4 hover:underline">
+            <Link to={isLogin ? "/inscription" : "/connexion"} className="font-semibold text-ink underline underline-offset-4">
               {isLogin ? "Créer un compte" : "Se connecter"}
             </Link>
           </p>
         </div>
       </div>
-      <div className="relative hidden overflow-hidden bg-ink lg:block" aria-hidden="true">
-        <div className="absolute -left-20 top-20 h-80 w-80 rounded-full bg-primary/50 blur-3xl" />
-        <div className="relative flex h-full flex-col justify-end p-14 text-white">
-          <p className="max-w-md font-display text-4xl font-bold leading-tight">
-            Chaque vente, <span className="text-acid">90 %</span> sur votre Mobile Money. Tout de suite.
+      <div className="relative hidden overflow-hidden border-l border-line bg-surface lg:block" aria-hidden="true">
+        
+        <div className="relative flex h-full flex-col justify-end p-14 text-ink">
+          <p className="max-w-md font-display text-4xl font-semibold leading-tight tracking-tight">
+            Chaque vente, <span className="text-brand">90 %</span> sur votre Mobile Money. Tout de suite.
           </p>
         </div>
       </div>
