@@ -11,7 +11,7 @@ from app.payments.factory import get_provider
 
 log = get_logger(__name__)
 _memory: dict[str, tuple[float, list[dict]]] = {}
-_KEY = "paylinko:catalog:v1"
+_KEY = "paylinko:catalog:v2"
 
 
 def _redis():

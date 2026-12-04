@@ -54,3 +54,17 @@ it("affiche l'échec sans lien de téléchargement", async () => {
   expect(screen.getByText(/Solde insuffisant/)).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /Télécharger/ })).not.toBeInTheDocument();
 });
+
+it("propose le lien de confirmation chez l'opérateur (flux par redirection, ex. Wave)", async () => {
+  const order = { order_id: "o1", status: "pending", failure_reason: null, product_name: "Guide", seller_name: "Awa", amount: 3000, currency: "XOF", currency_exponent: 0, customer_name: "Jean", customer_email: "j@e.com", operator: "WAVE_SEN", phone_masked: "+221 7XX XX XX 67", created_at: new Date().toISOString(), paid_at: null, download_url: null, download_expires_at: null, file_name: null, authorization_url: "https://pay.wave.com/c/abc" };
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(order), { status: 200 })));
+  render(
+    <MemoryRouter initialEntries={["/commande/o1"]}>
+      <Routes>
+        <Route path="/commande/:id" element={<OrderPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
+  const link = await screen.findByRole("link", { name: /Confirmer le paiement/ });
+  expect(link).toHaveAttribute("href", "https://pay.wave.com/c/abc");
+});

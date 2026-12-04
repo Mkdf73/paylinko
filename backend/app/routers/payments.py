@@ -59,7 +59,9 @@ async def payment_webhook(request: Request, db: Session = Depends(get_db)):
 
     # Jamais confiance au contenu seul : on relit le statut côté serveur chez l'agrégateur.
     try:
-        if event.kind == "deposit":
+        if event.kind == "other":
+            pass  # remboursements, relevés… : non utilisés, accusé de réception seulement
+        elif event.kind == "deposit":
             payment = db.scalar(select(Payment).where(Payment.provider_ref == event.provider_ref))
             if payment is None:
                 return {"status": "ignored"}
@@ -118,6 +120,7 @@ def order_status(order_id: uuid.UUID, db: Session = Depends(get_db)):
         download_url=f"/api/download/{token.token}" if valid else None,
         download_expires_at=token.expires_at if valid else None,
         file_name=product.file_name if order.status == OrderStatus.SUCCESS else None,
+        authorization_url=order_service.authorization_url(order),
     )
 
 

@@ -15,6 +15,8 @@ class Operator:
     payouts: bool = True
     min_amount: int | None = None  # unités mineures
     max_amount: int | None = None
+    whole_units_only: bool = False  # l'opérateur refuse les décimales (ex. pawaPay decimalsInAmount=NONE)
+    redirect_auth: bool = False  # le client confirme sur une page de l'opérateur (ex. Wave)
 
 
 @dataclass
@@ -35,6 +37,7 @@ class DepositRequest:
     operator: str
     phone: str  # MSISDN international sans '+'
     description: str
+    return_url: str | None = None  # page où revient le client après une confirmation par redirection
 
 
 @dataclass
@@ -54,6 +57,7 @@ class ProviderResult:
     status: ProviderStatus
     failure_reason: str | None = None
     raw: dict | None = None
+    authorization_url: str | None = None  # à ouvrir par le client (flux par redirection)
 
 
 @dataclass
@@ -61,7 +65,7 @@ class WebhookEventData:
     """Événement normalisé extrait d'un callback agrégateur."""
 
     event_id: str
-    kind: Literal["deposit", "payout"]
+    kind: Literal["deposit", "payout", "other"]
     provider_ref: str
     status: ProviderStatus
     failure_reason: str | None
@@ -69,7 +73,15 @@ class WebhookEventData:
 
 
 class ProviderError(Exception):
-    """Erreur technique ou refus de l'agrégateur (le versement pourra être relancé)."""
+    """Refus clair de l'agrégateur ou erreur de configuration : l'opération n'a PAS été acceptée."""
+
+
+class ProviderUncertain(ProviderError):
+    """Issue inconnue (coupure réseau, HTTP 5xx, UNKNOWN_ERROR) : l'opération a PEUT-ÊTRE été acceptée.
+
+    Ne jamais conclure à l'échec ni relancer avec un nouvel identifiant : il faut d'abord
+    interroger le statut avec le même identifiant (doc pawaPay, « Ensuring consistency »).
+    """
 
 
 class PaymentProvider(ABC):

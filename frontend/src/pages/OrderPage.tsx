@@ -1,4 +1,4 @@
-import { Check, Download, RefreshCw, X } from "lucide-react";
+import { Check, Download, ExternalLink, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Alert, Logo, PageLoader, Spinner } from "@/components/ui";
@@ -96,10 +96,21 @@ export default function OrderPage() {
                 <>
                   <Countdown since={order.created_at} />
                   <h1 className="mt-10 font-sans text-lg font-bold">En attente</h1>
-                  <p className="mx-auto mt-3 max-w-md text-[15px] text-muted">
-                    Vous allez recevoir une requête de paiement de la part de votre opérateur au <span className="tabular whitespace-nowrap">{order.phone_masked}</span>. Veuillez
-                    compléter cette étape pour finaliser votre achat.
-                  </p>
+                  {order.authorization_url ? (
+                    <>
+                      <p className="mx-auto mt-3 max-w-md text-[15px] text-muted">
+                        Confirmez le paiement sur la page de votre opérateur. Sur ordinateur, scannez le QR code avec l&apos;application installée sur votre téléphone.
+                      </p>
+                      <a href={order.authorization_url} rel="noopener noreferrer" className="btn-primary mt-6 h-12 px-6 text-[15px]">
+                        Confirmer le paiement <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                      </a>
+                    </>
+                  ) : (
+                    <p className="mx-auto mt-3 max-w-md text-[15px] text-muted">
+                      Vous allez recevoir une requête de paiement de la part de votre opérateur au <span className="tabular whitespace-nowrap">{order.phone_masked}</span>. Veuillez
+                      compléter cette étape pour finaliser votre achat.
+                    </p>
+                  )}
                   <p className="mt-6 inline-flex items-center gap-2 text-sm text-muted">
                     <Spinner className="h-4 w-4" /> Vérification auprès de l&apos;opérateur…
                   </p>

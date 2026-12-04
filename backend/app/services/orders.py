@@ -2,7 +2,12 @@
 
 Règle d'or : une commande ne passe en 'success' que si l'agrégateur le confirme
 (webhook vérifié + statut relu côté serveur, ou requête de statut côté serveur).
-Les transitions sont idempotentes : seul 'pending' peut évoluer.
+Les transitions sont idempotentes : seul 'pending' peut évoluer, sauf une commande
+expirée localement (délai d'attente dépassé) qui peut encore être confirmée par
+l'agrégateur : on ne conclut jamais à l'échec d'un paiement qu'il a peut-être encaissé.
+
+L'identifiant de paiement (= id de commande, UUID v4) est enregistré AVANT l'appel à
+l'agrégateur, pour toujours pouvoir lui demander le statut (recommandation pawaPay).
 """
 
 import secrets
@@ -16,14 +21,17 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.logging_utils import get_logger, mask_phone
 from app.models import DownloadToken, Order, OrderStatus, Payment, Product, User
-from app.payments.base import DepositRequest, ProviderError, ProviderResult
+from app.payments.base import DepositRequest, ProviderError, ProviderResult, ProviderUncertain
 from app.payments.factory import get_provider
+from app.money import unit
 from app.phone import is_plausible_msisdn, normalize_msisdn
 from app.schemas import PaymentIn
 from app.services.catalog import find_country, find_operator
 
 log = get_logger(__name__)
 ORDER_EXPIRY = timedelta(minutes=15)
+LATE_CONFIRMATION_WINDOW = timedelta(hours=48)
+EXPIRED = "expired"  # statut du Payment quand la commande a expiré sans réponse définitive
 
 
 def now() -> datetime:
@@ -54,6 +62,8 @@ def create_order_and_deposit(db: Session, data: PaymentIn) -> Order:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Numéro Mobile Money invalide")
     if (op.min_amount and product.price < op.min_amount) or (op.max_amount and product.price > op.max_amount):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Montant hors des limites de l'opérateur")
+    if op.whole_units_only and product.price % unit(product.currency):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Cet opérateur n'accepte pas les centimes : choisissez un autre opérateur")
 
     order = Order(
         id=uuid.uuid4(),
@@ -69,21 +79,49 @@ def create_order_and_deposit(db: Session, data: PaymentIn) -> Order:
         status=OrderStatus.PENDING,
     )
     provider = get_provider()
+    # 1. On enregistre la commande et l'identifiant de paiement AVANT d'appeler l'agrégateur.
+    payment = Payment(order_id=order.id, provider=provider.name, provider_ref=str(order.id), status=OrderStatus.PENDING)
+    db.add_all([order, payment])
+    db.commit()
+    log.info("Commande %s créée (%s %s, %s)", order.id, order.amount, order.currency, mask_phone(msisdn))
+
+    request = DepositRequest(
+        order_id=str(order.id),
+        amount=order.amount,
+        currency=order.currency,
+        country=order.country,
+        operator=order.operator,
+        phone=msisdn,
+        description=product.name,
+        return_url=f"{get_settings().frontend_url.split(',')[0].strip().rstrip('/')}/commande/{order.id}" if op.redirect_auth else None,
+    )
+    # 2. Appel à l'agrégateur.
     try:
-        result = provider.create_deposit(
-            DepositRequest(order_id=str(order.id), amount=order.amount, currency=order.currency, country=order.country, operator=order.operator, phone=msisdn, description=product.name)
-        )
+        result = provider.create_deposit(request)
+    except ProviderUncertain as e:
+        # Issue inconnue : la demande a peut-être été acceptée. On relit le statut avec le même identifiant.
+        log.warning("Initiation incertaine pour la commande %s : %s — vérification du statut", order.id, e)
+        try:
+            result = provider.get_deposit_status(payment.provider_ref)
+        except ProviderError as e2:
+            log.warning("Statut indisponible pour %s : %s — la commande reste en attente (rapprochement automatique)", order.id, e2)
+            return order
     except ProviderError as e:
+        # Refus clair (configuration, opérateur fermé…) : la demande n'a pas été acceptée.
         log.warning("Encaissement refusé par %s pour %s : %s", provider.name, mask_phone(msisdn), e)
+        order.status = OrderStatus.FAILED
+        order.failure_reason = str(e)
+        payment.status = OrderStatus.FAILED
+        db.commit()
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Le service de paiement est indisponible. Réessayez dans un instant.") from e
 
-    payment = Payment(order_id=order.id, provider=provider.name, provider_ref=result.provider_ref, status=OrderStatus.PENDING, raw_payload=result.raw)
-    db.add_all([order, payment])
-    db.flush()
+    # 3. Résultat de l'initiation (en attente le plus souvent ; refus immédiat possible).
+    payment.provider_ref = result.provider_ref
+    payment.raw_payload = result.raw
     if result.status == "failed":
         _finalize(db, order, payment, result)
     db.commit()
-    log.info("Commande %s créée (%s %s, %s)", order.id, order.amount, order.currency, mask_phone(msisdn))
+    db.refresh(order)
     return order
 
 
@@ -92,9 +130,22 @@ def apply_deposit_result(db: Session, payment: Payment, result: ProviderResult) 
     payment = db.scalar(select(Payment).where(Payment.id == payment.id).with_for_update()) or payment
     order = db.get(Order, payment.order_id)
     payment.last_checked_at = now()
-    if order.status != OrderStatus.PENDING or result.status == "pending":
+    if result.status == "pending":
+        if result.authorization_url and order.status == OrderStatus.PENDING:
+            payment.raw_payload = {**(payment.raw_payload or {}), "authorizationUrl": result.authorization_url}
         db.commit()
         return False
+    late = order.status == OrderStatus.FAILED and payment.status == EXPIRED
+    if order.status != OrderStatus.PENDING and not late:
+        db.commit()
+        return False
+    if late:
+        if result.status != "success":
+            payment.status = result.status  # échec désormais confirmé par l'agrégateur
+            db.commit()
+            return False
+        log.warning("Commande %s confirmée par l'agrégateur après expiration locale : livraison", order.id)
+        order.failure_reason = None
     became_success = _finalize(db, order, payment, result)
     db.commit()
     if became_success:
@@ -138,11 +189,24 @@ def current_token(db: Session, order: Order) -> DownloadToken | None:
     return db.scalar(select(DownloadToken).where(DownloadToken.order_id == order.id).order_by(DownloadToken.expires_at.desc()))
 
 
+def authorization_url(order: Order) -> str | None:
+    """URL de confirmation chez l'opérateur (flux par redirection), tant que la commande est en attente."""
+    if order.status != OrderStatus.PENDING or order.payment is None:
+        return None
+    url = (order.payment.raw_payload or {}).get("authorizationUrl")
+    return url if isinstance(url, str) and url.startswith("https://") else None
+
+
 def refresh_from_provider(db: Session, order: Order, min_interval_seconds: int = 3) -> None:
     """Requête de statut côté serveur (filet si le webhook n'arrive pas)."""
-    if order.status != OrderStatus.PENDING or order.payment is None:
+    if order.payment is None:
         return
     payment = order.payment
+    expired_recently = order.status == OrderStatus.FAILED and payment.status == EXPIRED and now() - aware(order.created_at) < LATE_CONFIRMATION_WINDOW
+    if order.status != OrderStatus.PENDING and not expired_recently:
+        return
+    if expired_recently:
+        min_interval_seconds = max(min_interval_seconds, 600)  # vérification espacée (toutes les 10 min)
     if payment.last_checked_at and (now() - aware(payment.last_checked_at)).total_seconds() < min_interval_seconds:
         return
     try:
@@ -150,7 +214,15 @@ def refresh_from_provider(db: Session, order: Order, min_interval_seconds: int =
     except ProviderError as e:
         log.warning("Statut indisponible pour %s : %s", payment.provider_ref, e)
         return
-    if result.status == "pending" and now() - aware(order.created_at) > ORDER_EXPIRY:
-        result = ProviderResult(payment.provider_ref, "failed", "Délai de confirmation dépassé", raw=result.raw)
+    if result.status == "pending" and order.status == OrderStatus.PENDING and now() - aware(order.created_at) > ORDER_EXPIRY:
+        # Le client n'a pas confirmé à temps. Ce n'est PAS un échec confirmé : on garde la
+        # possibilité d'une confirmation tardive de l'agrégateur (voir apply_deposit_result).
+        order.status = OrderStatus.FAILED
+        order.failure_reason = "Délai de confirmation dépassé. Si votre compte a été débité, le fichier vous sera envoyé dès la confirmation de l'opérateur."
+        payment.status = EXPIRED
+        payment.last_checked_at = now()
+        db.commit()
+        db.refresh(order)
+        return
     apply_deposit_result(db, payment, result)
     db.refresh(order)

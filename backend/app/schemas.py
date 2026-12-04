@@ -155,6 +155,7 @@ class OrderStatusOut(BaseModel):
     download_url: str | None
     download_expires_at: datetime | None
     file_name: str | None
+    authorization_url: str | None = None  # confirmation chez l'opérateur (ex. Wave)
 
 
 # ---------- Ventes / versements ----------

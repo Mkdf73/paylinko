@@ -127,12 +127,19 @@ def mock_deliver_deposit_webhook(provider_ref: str, tries: int = 0) -> None:
 @celery_app.task(name="app.tasks.reconcile_pending_payments")
 def reconcile_pending_payments() -> int:
     """Filet de sécurité : relit côté serveur le statut des paiements en attente (webhook perdu)."""
-    from app.services.orders import now, refresh_from_provider
+    from sqlalchemy import and_, or_
+
+    from app.services.orders import EXPIRED, LATE_CONFIRMATION_WINDOW, now, refresh_from_provider
 
     count = 0
     with SessionLocal() as db:
         cutoff = now() - timedelta(seconds=20)
-        orders = db.scalars(select(Order).join(Payment).where(Order.status == OrderStatus.PENDING, Order.created_at < cutoff).limit(200)).all()
+        # En attente, ou expirées localement depuis peu (une confirmation tardive reste possible).
+        waiting = or_(
+            Order.status == OrderStatus.PENDING,
+            and_(Order.status == OrderStatus.FAILED, Payment.status == EXPIRED, Order.created_at > now() - LATE_CONFIRMATION_WINDOW),
+        )
+        orders = db.scalars(select(Order).join(Payment).where(waiting, Order.created_at < cutoff).order_by(Order.created_at.desc()).limit(200)).all()
         for order in orders:
             refresh_from_provider(db, order, min_interval_seconds=20)
             count += 1

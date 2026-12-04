@@ -31,9 +31,11 @@ class Settings(BaseSettings):
     payment_provider: str = "mock"  # mock | pawapay
     pawapay_api_token: str = ""
     pawapay_base_url: str = "https://api.sandbox.pawapay.io"
-    pawapay_webhook_secret: str = ""
-    # Vérifier la signature RFC 9421 des callbacks pawaPay (nécessite l'activation côté dashboard pawaPay).
+    # Signature des callbacks pawaPay : RFC 9421, ECDSA P-256, clés publiques de pawaPay (pas de secret partagé).
+    # À activer dans le dashboard pawaPay (« signed callbacks ») puis ici.
     pawapay_verify_signatures: bool = False
+    # URL de callback EXACTEMENT telle que saisie dans le dashboard pawaPay (sert à vérifier la signature).
+    pawapay_callback_url: str = ""
 
     # Simulateur (MockProvider)
     mock_deposit_delay_seconds: int = 4

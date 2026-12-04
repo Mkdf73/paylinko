@@ -68,6 +68,7 @@ export interface OrderStatusInfo {
   download_url: string | null;
   download_expires_at: string | null;
   file_name: string | null;
+  authorization_url?: string | null;
 }
 
 export interface Sale {

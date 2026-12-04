@@ -7,6 +7,12 @@ Cycle de vie d'un versement :
   failed       -> 1 essai + 3 relances automatiques épuisés ; l'admin peut relancer
 
 Backoff des relances : 30 s, 60 s, 120 s (BASE_BACKOFF × 2^(n-1)).
+
+Anti double versement (recommandations pawaPay) :
+  * chaque tentative a son identifiant (UUID v4), enregistré AVANT l'appel à l'agrégateur ;
+  * une issue incertaine (réseau, HTTP 5xx) n'est jamais traitée comme un échec : on relit le
+    statut avec le MÊME identifiant ; un nouvel identifiant n'est utilisé que si l'agrégateur
+    confirme l'échec ou ne connaît pas la tentative (NOT_FOUND).
 """
 
 import uuid
@@ -20,7 +26,7 @@ from app.config import get_settings
 from app.logging_utils import get_logger, mask_phone
 from app.models import KycStatus, Order, OrderStatus, Payout, PayoutStatus, User
 from app.money import parse_tiers, split_amount, tiered_rate, unit
-from app.payments.base import PayoutRequest, ProviderError, ProviderResult
+from app.payments.base import PayoutRequest, ProviderError, ProviderResult, ProviderUncertain
 from app.payments.factory import get_provider
 
 log = get_logger(__name__)
@@ -90,10 +96,12 @@ def process_payout(db: Session, payout_id: uuid.UUID) -> str | None:
     # On verse toujours sur le compte de réception ACTUEL du vendeur.
     payout.operator, payout.phone, payout.country = seller.payout_operator or "", seller.payout_phone or "", seller.country
     payout.attempts += 1
+    payout.provider_ref = str(uuid.uuid4())
+    db.commit()  # identifiant de tentative enregistré avant l'appel
     try:
         result = get_provider().create_payout(
             PayoutRequest(
-                payout_id=str(uuid.uuid4()),
+                payout_id=payout.provider_ref,
                 amount=payout.net_amount,
                 currency=payout.currency,
                 country=payout.country,
@@ -102,6 +110,11 @@ def process_payout(db: Session, payout_id: uuid.UUID) -> str | None:
                 description="Vente PayLinko",
             )
         )
+    except ProviderUncertain as e:
+        payout.last_error = f"Issue incertaine, vérification en cours : {e}"[:500]
+        db.commit()
+        log.warning("Versement %s : issue incertaine (%s), statut à vérifier", payout.id, e)
+        return "check"
     except ProviderError as e:
         return _record_failure(db, payout, str(e))
     payout.provider_ref = result.provider_ref
