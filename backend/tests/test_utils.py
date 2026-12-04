@@ -16,3 +16,9 @@ def test_normalize_msisdn():
     assert normalize_msisdn("+237690000021", "237") == "237690000021"
     assert normalize_msisdn("00237690000021", "237") == "237690000021"
     assert normalize_msisdn("0712345678", "254") == "254712345678"
+
+
+def test_email_log_masque_le_lien():
+    from app.emails import redact
+
+    assert redact("Lien : http://x/api/download/AbC_12-z ok") == "Lien : http://x/api/download/*** ok"
