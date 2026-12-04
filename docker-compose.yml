@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: paylinko
+      POSTGRES_PASSWORD: paylinko
+      POSTGRES_DB: paylinko
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paylinko"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylinko:paylinko@postgres:5432/paylinko
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_DIR: /app/storage
+      PUBLIC_BASE_URL: http://localhost:8000
+      INTERNAL_BASE_URL: http://backend:8000
+    ports: ["8000:8000"]
+    volumes: [storage:/app/storage]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: ./backend
+    command: celery -A app.worker worker --beat --loglevel=info --concurrency=2
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylinko:paylinko@postgres:5432/paylinko
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_DIR: /app/storage
+      INTERNAL_BASE_URL: http://backend:8000
+    volumes: [storage:/app/storage]
+    depends_on:
+      backend: { condition: service_started }
+
+  frontend:
+    build: ./frontend
+    environment:
+      VITE_API_URL: http://localhost:8000
+      API_PROXY_TARGET: http://backend:8000
+    ports: ["5173:5173"]
+    depends_on: [backend]
+
+volumes:
+  pgdata:
+  storage:
