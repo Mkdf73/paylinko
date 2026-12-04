@@ -7,8 +7,11 @@ import { useDocumentTitle } from "@/lib/hooks";
 import { exponentOf, formatMoney, formatSize, toMajorInput, toMinor } from "@/lib/money";
 import type { Product } from "@/lib/types";
 
+const DEMO = import.meta.env.VITE_DEMO === "1";
+
+/** Lien public du produit (dans l'aperçu, l'application tourne avec un routage par #). */
 export function productUrl(slug: string) {
-  return `${window.location.origin}/p/${slug}`;
+  return DEMO ? `${window.location.origin}${window.location.pathname}#/p/${slug}` : `${window.location.origin}/p/${slug}`;
 }
 
 export default function Products() {
@@ -114,7 +117,7 @@ export default function Products() {
                     {p.is_active ? "En vente" : "Désactivé"}
                   </label>
                   <div className="ml-auto flex gap-1">
-                    <a href={`/p/${p.slug}`} target="_blank" rel="noreferrer" className="btn-ghost px-3" aria-label={`Voir la page de ${p.name}`}>
+                    <a href={DEMO ? `#/p/${p.slug}` : `/p/${p.slug}`} {...(DEMO ? {} : { target: "_blank", rel: "noreferrer" })} className="btn-ghost px-3" aria-label={`Voir la page de ${p.name}`}>
                       <ExternalLink className="h-4 w-4" aria-hidden="true" />
                     </a>
                     <button type="button" className="btn-ghost px-3" onClick={() => setEditing(p)} aria-label={`Modifier ${p.name}`}>
