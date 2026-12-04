@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import auth, config, me, payments, products, seller
+from app.routers import admin, auth, config, me, payments, products, seller
 
 settings = get_settings()
 
@@ -21,7 +21,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
-for r in (auth.router, me.router, config.router, products.router, payments.router, seller.router):
+for r in (auth.router, me.router, config.router, products.router, payments.router, seller.router, admin.router):
     app.include_router(r)
 
 

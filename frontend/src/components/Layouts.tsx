@@ -1,4 +1,4 @@
-import { CircleHelp, CreditCard, House, Link2, LogOut, Menu, PanelLeft, Shield, UserRound, X, ArrowLeftRight } from "lucide-react";
+import { ArrowLeftRight, CircleHelp, CreditCard, House, IdCard, Link2, LogOut, Menu, PanelLeft, UserRound, Users, X } from "lucide-react";
 import { useEffect, useState, type ComponentType } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/lib/auth";
@@ -60,7 +60,18 @@ const SELLER_NAV: NavItem[] = [
   { to: "/vendeur/profil", label: "Profil & KYC", icon: UserRound },
   { to: "/vendeur/faq", label: "FAQ", icon: CircleHelp },
 ];
-const ADMIN_NAV: NavItem[] = [{ to: "/admin", label: "Administration", icon: Shield, end: true }];
+const ADMIN_NAV: NavItem[] = [
+  {
+    to: "/admin",
+    label: "Vue d'ensemble",
+    icon: House,
+    end: true,
+    children: [{ to: "/admin/transactions", label: "Transactions", icon: ArrowLeftRight }],
+  },
+  { to: "/admin/kyc", label: "Vérifications KYC", icon: IdCard },
+  { to: "/admin/versements", label: "Versements", icon: CreditCard },
+  { to: "/admin/vendeurs", label: "Vendeurs", icon: Users },
+];
 
 /** Libellés du fil d'Ariane selon l'adresse. */
 const CRUMBS: Record<string, string> = {
@@ -69,11 +80,14 @@ const CRUMBS: Record<string, string> = {
   "/vendeur/versements": "Versements",
   "/vendeur/profil": "Profil",
   "/vendeur/faq": "FAQ",
+  "/admin/transactions": "Transactions",
+  "/admin/kyc": "Vérifications KYC",
+  "/admin/versements": "Versements",
+  "/admin/vendeurs": "Vendeurs",
 };
 
 function crumbsFor(path: string, admin: boolean) {
-  if (admin) return [{ label: "Administration" }];
-  const items: { label: string; to?: string }[] = [{ label: "Tableau de bord", to: "/vendeur" }];
+  const items: { label: string; to?: string }[] = [admin ? { label: "Administration", to: "/admin" } : { label: "Tableau de bord", to: "/vendeur" }];
   const key = Object.keys(CRUMBS).find((k) => path.startsWith(k));
   if (key) items.push({ label: CRUMBS[key], to: key });
   return items;

@@ -46,7 +46,7 @@ def test_me_requires_token(client):
 def test_me_and_update(client, seller):
     r = client.get("/api/me", headers=auth(seller))
     assert r.status_code == 200 and r.json()["email"] == SELLER["email"]
-    r = client.patch("/api/me", headers=auth(seller), json={"full_name": "Awa D.", "country": "SEN", "payout_operator": "WAVE_SEN", "payout_phone": "+221 77 000 00 11"})
+    r = client.patch("/api/me", headers=auth(seller), json={"full_name": "Awa D.", "country": "SEN", "payout_operator": "WAVE_SEN", "payout_phone": "+221 77 000 00 11", "current_password": SELLER["password"]})
     assert r.status_code == 200, r.text
     assert r.json()["currency"] == "XOF" and r.json()["payout_phone"] == "221770000011"
 

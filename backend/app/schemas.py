@@ -59,6 +59,13 @@ class MeUpdate(BaseModel):
     country: str | None = Field(default=None, min_length=3, max_length=3)
     payout_operator: str | None = Field(default=None, min_length=2, max_length=64)
     payout_phone: str | None = Field(default=None, min_length=6, max_length=20)
+    # Obligatoire pour changer le compte de réception (protection contre le détournement des versements).
+    current_password: str | None = Field(default=None, max_length=128)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class KycDocOut(ORM):
@@ -221,6 +228,9 @@ class CurrencyAmount(BaseModel):
 class AdminOverview(BaseModel):
     volume_today: list[CurrencyAmount]
     commission_today: list[CurrencyAmount]
+    volume_total: list[CurrencyAmount]
+    commission_total: list[CurrencyAmount]
+    sales_today: int
     active_sellers: int
     failed_payouts: int
     pending_kyc: int
@@ -245,3 +255,8 @@ class AdminTransactionOut(SaleOut):
 
 class KycDecision(BaseModel):
     note: str | None = Field(default=None, max_length=500)
+
+
+class AdminUserOut(UserOut):
+    products_count: int
+    sales_count: int

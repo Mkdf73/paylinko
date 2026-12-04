@@ -129,8 +129,12 @@ export interface AdminOverview {
   failed_payouts: number;
   pending_kyc: number;
   total_sellers: number;
+  volume_total: CurrencyAmount[];
+  commission_total: CurrencyAmount[];
+  sales_today: number;
 }
 export interface KycDoc { id: string; kind: "id_front" | "id_back" | "selfie"; status: string; created_at: string }
 export interface AdminKyc { user: User; documents: KycDoc[] }
 export interface AdminPayout extends Payout { seller_name: string; seller_email: string }
 export interface AdminTransaction extends Sale { seller_name: string; commission_amount: number | null; payout_status: PayoutStatus | null }
+export interface AdminUser extends User { products_count: number; sales_count: number }

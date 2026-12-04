@@ -1,5 +1,6 @@
 import { Route, Routes } from "react-router-dom";
 import { AppShell, RequireRole } from "@/components/Layouts";
+import { AdminHome, AdminKycPage, AdminPayoutsPage, AdminTransactionsPage, AdminUsersPage } from "@/pages/admin/Admin";
 import AuthPage from "@/pages/Auth";
 import Home from "@/pages/Home";
 import NotFound from "@/pages/NotFound";
@@ -31,6 +32,15 @@ export default function App() {
           <Route path="versements" element={<Payouts />} />
           <Route path="profil" element={<Profile />} />
           <Route path="faq" element={<Faq />} />
+        </Route>
+      </Route>
+      <Route element={<RequireRole role="admin" />}>
+        <Route path="/admin" element={<AppShell admin />}>
+          <Route index element={<AdminHome />} />
+          <Route path="kyc" element={<AdminKycPage />} />
+          <Route path="versements" element={<AdminPayoutsPage />} />
+          <Route path="transactions" element={<AdminTransactionsPage />} />
+          <Route path="vendeurs" element={<AdminUsersPage />} />
         </Route>
       </Route>
       <Route path="*" element={<NotFound />} />

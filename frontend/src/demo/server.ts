@@ -23,10 +23,14 @@ interface O {
   id: string; product_id: string; seller_id: string; customer_name: string; customer_email: string; phone: string; country: string; operator: string;
   amount: number; currency: string; status: "pending" | "success" | "failed"; outcome: "s" | "f" | "p"; failure_reason: string | null; created_at: string; paid_at: string | null;
 }
-interface Payout { id: string; order_id: string; seller_id: string; gross: number; commission: number; net: number; status: string; phone: string; created_at: string; completed_at: string | null }
+interface Payout {
+  id: string; order_id: string; seller_id: string; gross: number; commission: number; net: number; status: string; phone: string; created_at: string; completed_at: string | null;
+  attempts: number; last_error: string | null;
+}
+interface Doc { id: string; user_id: string; kind: string; status: string; blob: Blob; created_at: string }
 interface Tok { token: string; order_id: string; expires_at: number }
 
-const db = { users: [] as U[], products: [] as P[], orders: [] as O[], payouts: [] as Payout[], tokens: [] as Tok[] };
+const db = { users: [] as U[], products: [] as P[], orders: [] as O[], payouts: [] as Payout[], tokens: [] as Tok[], docs: [] as Doc[] };
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(16).slice(2) + Date.now().toString(16));
 const iso = (t = Date.now()) => new Date(t).toISOString();
@@ -108,8 +112,30 @@ function refreshOrder(o: O) {
   db.tokens.push({ token: uid().replace(/-/g, ""), order_id: o.id, expires_at: Date.now() + 24 * 3600e3 });
   const seller = db.users.find((u) => u.id === o.seller_id)!;
   const s = split(o.amount, o.currency);
-  const ok = seller.kyc_status === "approved";
-  db.payouts.push({ id: uid(), order_id: o.id, seller_id: seller.id, ...s, status: ok ? "success" : "pending_kyc", phone: seller.payout_phone, created_at: o.paid_at!, completed_at: ok ? o.paid_at : null });
+  const po: Payout = { id: uid(), order_id: o.id, seller_id: seller.id, ...s, status: "pending_kyc", phone: seller.payout_phone, created_at: o.paid_at!, completed_at: null, attempts: 0, last_error: null };
+  db.payouts.push(po);
+  if (seller.kyc_status === "approved") sendPayout(po);
+}
+
+/** Envoi simulé du versement : un numéro de réception qui finit par 00 est refusé (après 1 essai + 3 relances). */
+function sendPayout(po: Payout, manual = false) {
+  const seller = db.users.find((u) => u.id === po.seller_id)!;
+  po.phone = seller.payout_phone;
+  if (seller.is_blocked) {
+    po.status = "failed";
+    po.last_error = "Compte vendeur bloqué";
+    return;
+  }
+  if (po.phone.endsWith("00")) {
+    po.status = "failed";
+    po.attempts = manual ? po.attempts + 1 : 4;
+    po.last_error = "Compte Mobile Money du bénéficiaire introuvable (simulation)";
+    return;
+  }
+  po.status = "success";
+  po.attempts += 1;
+  po.last_error = null;
+  po.completed_at = iso();
 }
 
 function orderStatus(o: O) {
@@ -143,8 +169,25 @@ function payoutOut(p: Payout) {
   const seller = db.users.find((u) => u.id === p.seller_id)!;
   return {
     id: p.id, order_id: p.order_id, product_name: prod.name, gross_amount: p.gross, commission_amount: p.commission, net_amount: p.net, currency: o.currency,
-    operator: seller.payout_operator, phone_masked: mask(p.phone), status: p.status, attempts: p.status === "success" ? 1 : 0, last_error: null, created_at: p.created_at, completed_at: p.completed_at,
+    operator: seller.payout_operator, phone_masked: mask(p.phone), status: p.status, attempts: p.attempts, last_error: p.last_error, created_at: p.created_at, completed_at: p.completed_at,
   };
+}
+function adminPayoutOut(p: Payout) {
+  const seller = db.users.find((u) => u.id === p.seller_id)!;
+  return { ...payoutOut(p), seller_name: seller.full_name, seller_email: seller.email };
+}
+function kycDocs(u: U) {
+  return db.docs.filter((d) => d.user_id === u.id).map(({ id, kind, status, created_at }) => ({ id, kind, status, created_at }));
+}
+function adminOnly(headers: Headers) {
+  const u = authUser(headers);
+  if (u.role !== "admin") fail(403, "Accès réservé aux administrateurs");
+  return u;
+}
+function sumBy(list: { amount: number; currency: string }[]) {
+  const out: Record<string, number> = {};
+  list.forEach((x) => (out[x.currency] = (out[x.currency] ?? 0) + x.amount));
+  return Object.entries(out).map(([currency, amount]) => ({ currency, amount }));
 }
 function filterSales(u: U, status: string, period: string, q: string) {
   const days = ({ "7d": 7, "30d": 30, "90d": 90 } as Record<string, number>)[period];
@@ -189,6 +232,7 @@ async function handle(method: string, path: string, headers: Headers, body: Body
     const d = json();
     const u = db.users.find((x) => x.email === (d.email ?? "").toLowerCase() && x.password === d.password);
     if (!u) fail(401, "Email ou mot de passe incorrect");
+    if (u!.is_blocked) fail(403, "Ce compte est bloqué. Contactez le support.");
     return [200, { ...tokensFor(u!), user: publicUser(u!) }];
   }
   if (path === "/api/auth/refresh" && method === "POST") {
@@ -201,13 +245,134 @@ async function handle(method: string, path: string, headers: Headers, body: Body
     const u = authUser(headers);
     if (method === "PATCH") {
       const d = json();
-      if (d.full_name) u.full_name = d.full_name;
-      if (d.payout_operator || d.payout_phone) {
-        const { msisdn } = validateAccount(u.country, d.payout_operator ?? u.payout_operator, d.payout_phone ?? u.payout_phone);
+      if (d.full_name) u.full_name = d.full_name.trim();
+      if (d.payout_operator || d.payout_phone || d.country) {
+        if (d.current_password !== u.password) fail(403, "Mot de passe actuel requis pour changer le compte de réception");
+        const country = d.country ?? u.country;
+        if (country !== u.country && db.products.some((p) => p.seller_id === u.id)) fail(409, "Impossible de changer de pays : vos liens de paiement sont dans votre devise actuelle");
+        const { c, msisdn } = validateAccount(country, d.payout_operator ?? u.payout_operator, d.payout_phone ?? u.payout_phone);
+        u.country = c.code;
+        u.currency = c.currency;
         u.payout_operator = d.payout_operator ?? u.payout_operator;
         u.payout_phone = msisdn;
       }
     }
+    return [200, publicUser(u)];
+  }
+  if (path === "/api/me/password" && method === "POST") {
+    const u = authUser(headers);
+    const d = json();
+    if (d.current_password !== u.password) fail(403, "Mot de passe actuel incorrect");
+    if ((d.new_password ?? "").length < 8) fail(422, "Le nouveau mot de passe doit contenir au moins 8 caractères");
+    u.password = d.new_password;
+    return [204, null];
+  }
+  if (path === "/api/me/kyc") {
+    const u = authUser(headers);
+    if (method === "POST") {
+      if (u.kyc_status === "approved") fail(409, "Votre identité est déjà vérifiée");
+      const f = body as FormData;
+      const files = ["id_front", "id_back", "selfie"].map((k) => [k, f.get(k)] as const);
+      if (files.some(([, v]) => !(v instanceof Blob))) fail(422, "Les trois photos sont obligatoires");
+      for (const [, v] of files) {
+        const b = v as Blob;
+        if (!["image/jpeg", "image/png", "image/webp"].includes(b.type)) fail(415, "Format non accepté : JPG, PNG ou WebP");
+        if (b.size > 8 * 1024 * 1024) fail(413, "Image trop lourde (8 Mo maximum)");
+      }
+      db.docs = db.docs.filter((d) => d.user_id !== u.id);
+      files.forEach(([kind, v]) => db.docs.push({ id: uid(), user_id: u.id, kind, status: "pending", blob: v as Blob, created_at: iso() }));
+      u.kyc_status = "pending";
+      u.kyc_note = null;
+      return [200, publicUser(u)];
+    }
+    return [200, kycDocs(u)];
+  }
+
+  /* ---------------- Administration ---------------- */
+  if (path === "/api/admin/overview") {
+    adminOnly(headers);
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    db.orders.forEach(refreshOrder);
+    const ok = db.orders.filter((o) => o.status === "success");
+    const today = ok.filter((o) => Date.parse(o.paid_at ?? o.created_at) >= start.getTime());
+    const fee = (list: O[]) => list.map((o) => ({ amount: db.payouts.find((p) => p.order_id === o.id)?.commission ?? 0, currency: o.currency }));
+    const sellers = db.users.filter((u) => u.role === "seller");
+    return [200, {
+      volume_today: sumBy(today), commission_today: sumBy(fee(today)), volume_total: sumBy(ok), commission_total: sumBy(fee(ok)), sales_today: today.length,
+      active_sellers: sellers.filter((u) => !u.is_blocked && db.products.some((p) => p.seller_id === u.id && p.is_active)).length,
+      failed_payouts: db.payouts.filter((p) => p.status === "failed").length, pending_kyc: sellers.filter((u) => u.kyc_status === "pending").length, total_sellers: sellers.length,
+    }];
+  }
+  if (path === "/api/admin/kyc") {
+    adminOnly(headers);
+    const st = new URLSearchParams(query).get("status") || "pending";
+    return [200, db.users.filter((u) => u.role === "seller" && u.kyc_status === st).map((u) => ({ user: publicUser(u), documents: kycDocs(u) }))];
+  }
+  if ((m = path.match(/^\/api\/admin\/kyc\/documents\/([\w-]+)$/))) {
+    adminOnly(headers);
+    const d = db.docs.find((x) => x.id === m![1]) ?? fail(404, "Document introuvable");
+    return [200, { blob: d.blob }];
+  }
+  if ((m = path.match(/^\/api\/admin\/kyc\/([\w-]+)\/(approve|reject)$/)) && method === "POST") {
+    adminOnly(headers);
+    const u = db.users.find((x) => x.id === m![1] && x.role === "seller") ?? fail(404, "Vendeur introuvable");
+    if (u.kyc_status !== "pending") fail(409, "Ce dossier a déjà été traité");
+    const approve = m[2] === "approve";
+    u.kyc_status = approve ? "approved" : "rejected";
+    u.kyc_note = approve ? null : json().note || "Documents illisibles ou non conformes. Merci de les renvoyer.";
+    db.docs.filter((d) => d.user_id === u.id).forEach((d) => (d.status = u.kyc_status));
+    if (approve) db.payouts.filter((p) => p.seller_id === u.id && p.status === "pending_kyc").forEach((p) => sendPayout(p));
+    return [200, publicUser(u)];
+  }
+  if (path === "/api/admin/payouts") {
+    adminOnly(headers);
+    const qs = new URLSearchParams(query);
+    const st = qs.has("status") ? qs.get("status") : "failed";
+    const list = db.payouts.filter((p) => !st || p.status === st).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return [200, paginate(list.map(adminPayoutOut), qs)];
+  }
+  if ((m = path.match(/^\/api\/admin\/payouts\/([\w-]+)\/retry$/)) && method === "POST") {
+    adminOnly(headers);
+    const po = db.payouts.find((x) => x.id === m![1]) ?? fail(404, "Versement introuvable");
+    if (po.status !== "failed") fail(409, "Seuls les versements échoués peuvent être relancés");
+    if (db.users.find((u) => u.id === po.seller_id)!.is_blocked) fail(409, "Le compte du vendeur est bloqué");
+    sendPayout(po, true);
+    return [200, adminPayoutOut(po)];
+  }
+  if (path === "/api/admin/transactions") {
+    adminOnly(headers);
+    const qs = new URLSearchParams(query);
+    const st = qs.get("status") ?? "";
+    const needle = (qs.get("q") ?? "").toLowerCase();
+    const list = db.orders
+      .map((o) => (refreshOrder(o), o))
+      .filter((o) => !st || o.status === st)
+      .map((o) => {
+        const seller = db.users.find((u) => u.id === o.seller_id)!;
+        const po = db.payouts.find((p) => p.order_id === o.id);
+        return { ...saleOut(o), seller_name: seller.full_name, commission_amount: po ? po.commission : null, payout_status: po ? po.status : null, _s: seller.email };
+      })
+      .filter((t) => !needle || [t.seller_name, t._s, t.customer_name, t.customer_email, t.product_name].some((x) => x.toLowerCase().includes(needle)))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map(({ _s, ...t }) => t);
+    return [200, paginate(list, qs)];
+  }
+  if (path === "/api/admin/users") {
+    adminOnly(headers);
+    const qs = new URLSearchParams(query);
+    const needle = (qs.get("q") ?? "").toLowerCase();
+    const list = db.users
+      .filter((u) => !needle || u.full_name.toLowerCase().includes(needle) || u.email.includes(needle))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((u) => ({ ...publicUser(u), products_count: db.products.filter((p) => p.seller_id === u.id).length, sales_count: db.orders.filter((o) => o.seller_id === u.id && o.status === "success").length }));
+    return [200, paginate(list, qs)];
+  }
+  if ((m = path.match(/^\/api\/admin\/users\/([\w-]+)\/(block|unblock)$/)) && method === "POST") {
+    adminOnly(headers);
+    const u = db.users.find((x) => x.id === m![1]) ?? fail(404, "Utilisateur introuvable");
+    if (u.role === "admin") fail(409, "Impossible de bloquer un administrateur");
+    u.is_blocked = m[2] === "block";
     return [200, publicUser(u)];
   }
 
@@ -418,15 +583,68 @@ function seedHistory() {
       db.orders.push(o);
       if (!failed) {
         const sp = split(o.amount, o.currency);
-        db.payouts.push({ id: uid(), order_id: o.id, seller_id: awa.id, ...sp, status: "success", phone: awa.payout_phone, created_at: o.paid_at!, completed_at: o.paid_at });
+        db.payouts.push({ id: uid(), order_id: o.id, seller_id: awa.id, ...sp, status: "success", phone: awa.payout_phone, created_at: o.paid_at!, completed_at: o.paid_at, attempts: 1, last_error: null });
       }
     }
   });
 }
 
+/** Visuel factice de pièce d'identité (aucune vraie donnée). */
+function idCard(name: string, kind: string, tint: string) {
+  const body =
+    kind === "selfie"
+      ? `<rect width="640" height="480" fill="#E9ECE8"/><circle cx="320" cy="190" r="90" fill="${tint}" opacity=".85"/><rect x="190" y="290" width="260" height="190" rx="120" fill="${tint}" opacity=".85"/><rect x="380" y="300" width="200" height="130" rx="12" fill="#fff" stroke="#18181B" stroke-width="3"/><text x="480" y="372" font-family="Arial" font-size="18" text-anchor="middle" fill="#18181B">PIÈCE</text>`
+      : `<rect width="640" height="480" fill="#F4F4F5"/><rect x="40" y="60" width="560" height="360" rx="22" fill="#fff" stroke="${tint}" stroke-width="6"/><rect x="40" y="60" width="560" height="64" rx="22" fill="${tint}"/><text x="70" y="102" font-family="Arial" font-weight="700" font-size="24" fill="#fff">CARTE D'IDENTITÉ · ${kind === "id_front" ? "RECTO" : "VERSO"}</text>` +
+        (kind === "id_front"
+          ? `<rect x="70" y="150" width="150" height="190" rx="10" fill="${tint}" opacity=".25"/><text x="250" y="190" font-family="Arial" font-size="18" fill="#71717A">Nom</text><text x="250" y="222" font-family="Arial" font-weight="700" font-size="26" fill="#18181B">${name}</text><text x="250" y="270" font-family="Arial" font-size="18" fill="#71717A">N° document</text><text x="250" y="300" font-family="Arial" font-weight="700" font-size="22" fill="#18181B">EXEMPLE-0000</text>`
+          : `<rect x="70" y="160" width="500" height="18" fill="#E4E4E7"/><rect x="70" y="200" width="420" height="18" fill="#E4E4E7"/><rect x="70" y="240" width="460" height="18" fill="#E4E4E7"/><text x="70" y="380" font-family="monospace" font-size="20" fill="#71717A">IDCMR&lt;&lt;EXEMPLE&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;</text>`);
+  return new Blob([`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480">${body}</svg>`], { type: "image/svg+xml" });
+}
+
+/** Autres comptes pour l'administration : un admin, un dossier KYC à traiter, un versement en échec. */
+function seedAdmin() {
+  const day = 864e5;
+  const mk = (full_name: string, email: string, kyc_status: string, phone: string, ageDays: number): U => ({
+    id: uid(), full_name, email, password: "demo1234", country: "CMR", currency: "XAF", role: "seller", kyc_status, kyc_note: null,
+    payout_operator: "ORANGE_CMR", payout_phone: phone, is_blocked: false, created_at: iso(Date.now() - ageDays * day),
+  });
+  db.users.push({ ...mk("Équipe PayLinko", "admin@paylinko.app", "approved", "237690000011", 90), role: "admin", password: "admin1234" });
+  const moussa = mk("Moussa Traoré", "moussa@exemple.com", "pending", "237699112233", 6);
+  const brice = mk("Brice Owona", "brice@exemple.com", "approved", "237677000000", 20);
+  db.users.push(moussa, brice);
+  const pdf = URL.createObjectURL(new Blob(["%PDF-1.4\n% exemple\n"], { type: "application/pdf" }));
+  const prod = (seller: U, name: string, price: number, a: string, b: string): P => ({
+    id: uid(), seller_id: seller.id, name, slug: `${slugify(name)}-${uid().slice(0, 6)}`, price, currency: "XAF", is_active: true, description: name,
+    cover_url: cover(name.split(" ").slice(0, 2).join(" "), a, b), file_url: pdf, file_name: "fichier.pdf", file_size: 1_048_576, created_at: iso(Date.now() - 5 * day),
+  });
+  const excel = prod(moussa, "Formation Excel express", 7500, "#4B5A7A", "#1B1F1C");
+  const recettes = prod(brice, "Recettes camerounaises", 3000, "#CF6A45", "#3E7C4F");
+  db.products.push(excel, recettes);
+  const sale = (p: P, name: string, hoursAgo: number, status: string) => {
+    const t = Date.now() - hoursAgo * 36e5;
+    const o: O = {
+      id: uid(), product_id: p.id, seller_id: p.seller_id, customer_name: name, customer_email: `${name.split(" ")[0].toLowerCase()}@exemple.com`, phone: "237650112233",
+      country: "CMR", operator: "MTN_MOMO_CMR", amount: p.price, currency: "XAF", status: "success", outcome: "s", failure_reason: null, created_at: iso(t), paid_at: iso(t + 9000),
+    };
+    db.orders.push(o);
+    const seller = db.users.find((u) => u.id === p.seller_id)!;
+    db.payouts.push({
+      id: uid(), order_id: o.id, seller_id: seller.id, ...split(o.amount, o.currency), status, phone: seller.payout_phone, created_at: o.paid_at!,
+      completed_at: status === "success" ? o.paid_at : null, attempts: status === "failed" ? 4 : 0, last_error: status === "failed" ? "Compte Mobile Money du bénéficiaire introuvable (simulation)" : null,
+    });
+  };
+  sale(excel, "Rose Ngo", 3, "pending_kyc");
+  sale(excel, "Yannick Essomba", 27, "pending_kyc");
+  sale(recettes, "Clarisse Abena", 5, "failed");
+  [["id_front", "#3E7C4F"], ["id_back", "#3E7C4F"], ["selfie", "#CF6A45"]].forEach(([kind, tint]) =>
+    db.docs.push({ id: uid(), user_id: moussa.id, kind, status: "pending", blob: idCard("Moussa Traoré", kind, tint), created_at: iso(Date.now() - 2 * 36e5) }),
+  );
+}
+
 export function installDemoServer() {
   seed();
   seedHistory();
+  seedAdmin();
   try {
     localStorage.removeItem("pl_access");
     localStorage.removeItem("pl_refresh");
@@ -441,6 +659,7 @@ export function installDemoServer() {
     await new Promise((r) => setTimeout(r, 180));
     try {
       const [status, data] = await handle((init?.method ?? "GET").toUpperCase(), path, new Headers(init?.headers), init?.body, query);
+      if (data && typeof data === "object" && "blob" in data) return new Response((data as { blob: Blob }).blob, { status, headers: { "Content-Type": (data as { blob: Blob }).blob.type } });
       if (data && typeof data === "object" && "csv" in data) return new Response("\ufeff" + (data as { csv: string }).csv, { status, headers: { "Content-Type": "text/csv; charset=utf-8" } });
       return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
     } catch (e) {

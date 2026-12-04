@@ -19,7 +19,7 @@ function DemoBar() {
           <div className="flex items-start gap-2">
             <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <p className="min-w-0 flex-1">
-              <strong>Aperçu, paiements simulés.</strong> Vendeur : <code className="font-semibold">demo@paylinko.app</code> / <code className="font-semibold">demo1234</code>. Numéro qui finit par <strong>00</strong> : refusé ; par <strong>99</strong> : reste en
+              <strong>Aperçu, paiements simulés.</strong> Vendeur : <code className="font-semibold">demo@paylinko.app</code> / <code className="font-semibold">demo1234</code>. Admin : <code className="font-semibold">admin@paylinko.app</code> / <code className="font-semibold">admin1234</code>. Numéro qui finit par <strong>00</strong> : refusé ; par <strong>99</strong> : reste en
               attente ; sinon confirmé en 4 s.{" "}
               <a href="#/p/lancer-son-business-en-ligne-a1b2c3" className="font-semibold underline underline-offset-2">Tester un achat</a>
             </p>
